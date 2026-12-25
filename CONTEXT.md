@@ -48,6 +48,10 @@ _Avoid_: TS role, TS rank.
 A single scheduled 7R mission. Ops run on Saturday and only on Saturday, official mission time 20:00-23:00 Europe/Amsterdam, with the Discord event window running to 23:30 to cover overtime and debrief. An Operation is anchored to a Discord scheduled event (the weekly job auto-creates both together). RSVP on that event (Discord's native "Interested" list) is how the unit signals who is coming; there is no separate absence concept.
 _Avoid_: Event (unqualified), mission (which is the in-game scenario), game night.
 
+**Skipped Saturday** (Skip):
+A Saturday an admin has called off with `/op skip`, for a hiatus or a joint op hosted elsewhere. The weekly job creates and posts nothing for it, and attendance is not recorded unless the Skip asks for it.
+_Avoid_: Cancelled op, leave, LOA.
+
 **Operations channel**:
 The single TeamSpeak channel where members sit during an op (in-game squad comms run over ACRE2, so members stay in this one channel). Presence in it during the op window is what attendance is measured from.
 _Avoid_: Op channel, voice channel.

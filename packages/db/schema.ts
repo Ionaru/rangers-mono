@@ -1,4 +1,5 @@
 import {
+  boolean,
   date,
   index,
   integer,
@@ -137,6 +138,28 @@ export const operation = pgTable("operation", {
     .default("auto_weekly"),
 });
 
+/**
+ * A Saturday the unit is not running its own op: a hiatus, or a joint op hosted
+ * elsewhere. Written by `/op skip`, removed by `/op unskip`.
+ *
+ * Its own table rather than a flag on `operation`, because a skipped Saturday is
+ * normally one with no Operation at all: a row there would count as an op nobody
+ * attended, in every member's "X of N ops".
+ */
+export const opSkip = pgTable("op_skip", {
+  /** The Saturday, matching `operation.date`. */
+  date: date("date").primaryKey(),
+  reason: text("reason"),
+  /**
+   * Still sample the Operations channel that evening: a joint op played on our
+   * own TeamSpeak is attendance worth keeping, a hiatus is not.
+   */
+  recordAttendance: boolean("record_attendance").notNull().default(false),
+  /** Discord id of the admin who set it. */
+  createdBy: text("created_by"),
+  createdAt: tstz("created_at").notNull().defaultNow(),
+});
+
 /** One continuous presence span in the Operations channel, reconstructed from samples. */
 export const attendanceSession = pgTable(
   "attendance_session",
@@ -248,6 +271,7 @@ export type Assignable = typeof assignable.$inferSelect;
 export type NewAssignable = typeof assignable.$inferInsert;
 export type Operation = typeof operation.$inferSelect;
 export type NewOperation = typeof operation.$inferInsert;
+export type OpSkip = typeof opSkip.$inferSelect;
 export type AttendanceSession = typeof attendanceSession.$inferSelect;
 export type NewAttendanceSession = typeof attendanceSession.$inferInsert;
 export type LinkCode = typeof linkCode.$inferSelect;

@@ -9,11 +9,14 @@ import { ALL_COMMANDS, type CommandDefinition } from "./commands.ts";
  *
  *   pnpm commands:register                    # prints both scopes, writes nothing
  *   pnpm commands:register --apply            # asks, then bulk-PUTs the guild scope
+ *   pnpm commands:register --apply --yes      # does not ask: what the deploy runs
  *   pnpm commands:register --apply --clear-global  # also clears global
  *
  * Two things here are destructive, and neither is reversible by re-running, so
  * the default is read-only and the write is confirmed at the terminal (there is
- * no admin UI: ADR 0009).
+ * no admin UI: ADR 0009). `--yes` is the exception, for the deploy (cd.yaml): the
+ * guild scope is exactly `ALL_COMMANDS`, which was reviewed when it was merged.
+ * It never covers `--clear-global`, which wipes commands no code describes.
  *
  * **A bulk PUT replaces the entire scope it targets.** Registering the guild
  * scope drops any surviving guild-scoped `/loa` for free, which is what we want
@@ -63,8 +66,8 @@ function names(commands: { name: string }[]): string {
 
 /**
  * Ask a yes/no question at the terminal. A headless run (stdin is not a TTY:
- * `echo |`, CI) answers "no" without reading, so nothing is ever written
- * unattended.
+ * `echo |`, CI) answers "no" without reading, so nothing is written unattended
+ * unless `--yes` said so explicitly.
  */
 async function confirm(question: string): Promise<boolean> {
   if (!process.stdin.isTTY) return false;
@@ -86,6 +89,11 @@ async function main(): Promise<number> {
   const args = process.argv.slice(2);
   const apply = args.includes("--apply");
   const clearGlobal = args.includes("--clear-global");
+  const yes = args.includes("--yes");
+  if (yes && clearGlobal) {
+    console.error("--clear-global has to be confirmed by hand: drop --yes.");
+    return 1;
+  }
 
   const [discord] = loadAll<[DiscordConfig]>([getDiscordConfig]);
   const appId = discord.DISCORD_CLIENT_ID;
@@ -138,7 +146,7 @@ async function main(): Promise<number> {
 
   // confirm() needs a TTY; a headless run answers "no" and writes nothing, which
   // is the right default for a destructive action a human is meant to review.
-  if (!(await confirm("\nApply this registration?"))) {
+  if (!yes && !(await confirm("\nApply this registration?"))) {
     console.log("Not confirmed. Nothing was registered.");
     return 0;
   }

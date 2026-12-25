@@ -179,8 +179,8 @@ jobs:
       # already has the repo; this checkout is only for the runner-side gate.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Restores the pnpm store but never saves it: this job installs one
-      # package's dependencies, so a store saved here would be a partial copy.
+      # Restores the pnpm store but never saves it: this job installs two
+      # packages' dependencies, so a store saved here would be a partial copy.
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           node-version-file: .node-version
@@ -188,10 +188,10 @@ jobs:
           save-cache: false
           install: false
 
-      # The env:check gate needs only @7r/config and what it depends on, not the
-      # whole workspace.
-      - name: Install (config package only)
-        run: pnpm install --frozen-lockfile --filter @7r/config...
+      # The env:check gate needs @7r/config and the command registration needs
+      # @7r/discord, which depends on it; not the whole workspace.
+      - name: Install (config and discord packages only)
+        run: pnpm install --frozen-lockfile --filter @7r/discord...
 
       # Build the box's .env from the Environment's variables (non-secret) and
       # secrets (credentials). The operational secrets (DEPLOY_*, GITHUB_TOKEN) are
@@ -451,3 +451,11 @@ jobs:
             # trailing-pipe continuation is the one construct whose survival
             # through drone-ssh into PowerShell nobody has tested.
             Get-ChildItem './backups/*.dump' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -Skip 10 | Remove-Item -Force -ErrorAction SilentlyContinue
+
+      # After the deploy, never before: a command registered while the old release
+      # is still serving is routed to an endpoint with no handler for it. Runs on
+      # the runner rather than the box, because it only talks to Discord. The bulk
+      # PUT is idempotent, so doing it on every deploy is fine, and a failure here
+      # leaves the new release running: fix the cause and re-run the job.
+      - name: Register the slash commands
+        run: node --env-file=env.out packages/discord/register.ts --apply --yes

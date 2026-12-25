@@ -8,6 +8,7 @@ import {
   discordBotSchema,
   discordSchema,
   opsSchema,
+  opStartSchema,
   steamSchema,
   syncSchema,
   teamspeakSchema,
@@ -54,6 +55,9 @@ export const getSyncConfig = memoize(() => loadConfig(syncSchema));
 
 /** Phase 5 (the weekly event + announcement) and Phase 6 (attendance). Worker only. */
 export const getOpsConfig = memoize(() => loadConfig(opsSchema));
+
+/** When an op starts, and nothing else: what the web app's `/op` command needs. */
+export const getOpStartConfig = memoize(() => loadConfig(opStartSchema));
 
 /**
  * Phase 6. The attendance credit threshold, for `apps/web`: credit is computed

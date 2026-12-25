@@ -143,8 +143,13 @@ function parseHhMm(value: string): { hour: number; minute: number } {
 }
 
 /** A calendar date as `YYYY-MM-DD`, which is what the `operation.date` column stores. */
-function isoDate(year: number, month: number, day: number): string {
+function isoDate({ year, month, day }: CalendarDate): string {
   return `${year}-${pad2(month)}-${pad2(day)}`;
+}
+
+/** The calendar date an instant falls on in `timeZone`, as `operation.date` stores it. */
+export function isoDateInZone(date: Date, timeZone: string): string {
+  return isoDate(utcToZonedParts(date, timeZone));
 }
 
 /** A calendar date, with no time and no zone: the unit day arithmetic works in. */
@@ -172,6 +177,17 @@ function shiftDays(date: CalendarDate, delta: number): CalendarDate {
     month: shifted.getUTCMonth() + 1,
     day: shifted.getUTCDate(),
   };
+}
+
+/**
+ * The Saturday on or after `date`: the op a day belongs to. One copy, because the
+ * date a skip is stored under has to be the date the worker looks it up by.
+ */
+function saturdayOnOrAfter(date: CalendarDate): CalendarDate {
+  const weekday = new Date(
+    Date.UTC(date.year, date.month - 1, date.day),
+  ).getUTCDay();
+  return shiftDays(date, 6 - weekday);
 }
 
 /** The knobs that define when an op happens and when it is announced. */
@@ -263,9 +279,7 @@ export function planWeeklyOp(
 ): WeeklyOpPlan {
   const local = utcToZonedParts(now, config.timeZone);
 
-  // Days from today's local weekday forward to Saturday (0 when today is Saturday).
-  const daysUntilSaturday = (6 - local.weekday + 7) % 7;
-  const saturday = shiftDays(local, daysUntilSaturday);
+  const saturday = saturdayOnOrAfter(local);
 
   const at = (day: CalendarDate, time: string): Date => {
     const { hour, minute } = parseHhMm(time);
@@ -298,7 +312,7 @@ export function planWeeklyOp(
     now.getTime() >= announceAt.getTime() && beforeOp;
 
   return {
-    saturdayDate: isoDate(saturday.year, saturday.month, saturday.day),
+    saturdayDate: isoDate(saturday),
     attendanceStart,
     attendanceEnd,
     eventEnd,
@@ -307,6 +321,77 @@ export function planWeeklyOp(
     withinWindow,
     withinAnnounceWindow,
   };
+}
+
+/** The most Saturdays one `/op skip` may cover: half a year, so a typo in the year is refused. */
+export const MAX_SKIP_SATURDAYS = 26;
+
+/** Which Saturdays an `/op skip` or `/op unskip` covers, or why it covers none. */
+export type SaturdayRange =
+  | { ok: true; dates: string[] }
+  | {
+      ok: false;
+      reason: "bad_date" | "backwards" | "no_saturday" | "too_many";
+    };
+
+/** A strict `YYYY-MM-DD` that names a real day, or null (31 February is null). */
+function parseIsoDate(text: string): CalendarDate | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text.trim());
+  if (!match) return null;
+  const date = {
+    year: Number(match[1]),
+    month: Number(match[2]),
+    day: Number(match[3]),
+  };
+  return isoDate(shiftDays(date, 0)) === text.trim() ? date : null;
+}
+
+/**
+ * The Saturdays from `from` to `to` inclusive whose op has not started yet, as
+ * `operation.date` strings. `to` absent means just the one day, `from` absent
+ * means from today, and both absent means the next op only.
+ *
+ * An op that has started is left out on purpose: the sampler is already writing
+ * its attendance, and a skip that landed halfway through would strand the open
+ * spans, to be closed at the window's end as if everybody had stayed.
+ */
+export function upcomingSaturdays(
+  input: { from?: string; to?: string; now: Date },
+  config: Pick<OpScheduleConfig, "timeZone" | "attendanceStart">,
+): SaturdayRange {
+  const today = utcToZonedParts(input.now, config.timeZone);
+  const nextOnly = input.from === undefined && input.to === undefined;
+
+  const from = input.from === undefined ? today : parseIsoDate(input.from);
+  // A week from today always reaches the next op, even on a Saturday evening
+  // when today's has already started.
+  const to = nextOnly
+    ? shiftDays(today, 7)
+    : parseIsoDate(input.to ?? input.from ?? "");
+  if (!from || !to) return { ok: false, reason: "bad_date" };
+
+  // ISO dates of the same width order as text, so no comparison needs an instant.
+  const last = isoDate(to);
+  if (isoDate(from) > last) return { ok: false, reason: "backwards" };
+
+  // Never walk the past: start from today when the range opened before it.
+  let day = saturdayOnOrAfter(isoDate(from) > isoDate(today) ? from : today);
+
+  const start = parseHhMm(config.attendanceStart);
+  const dates: string[] = [];
+  for (; isoDate(day) <= last; day = shiftDays(day, 7)) {
+    const opStart = zonedWallClockToUtc({ ...day, ...start }, config.timeZone);
+    if (input.now >= opStart) continue;
+    if (dates.length === MAX_SKIP_SATURDAYS) {
+      return { ok: false, reason: "too_many" };
+    }
+    dates.push(isoDate(day));
+    if (nextOnly) break;
+  }
+
+  return dates.length > 0
+    ? { ok: true, dates }
+    : { ok: false, reason: "no_saturday" };
 }
 
 /**

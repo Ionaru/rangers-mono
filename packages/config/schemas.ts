@@ -184,11 +184,21 @@ export const attendanceCreditSchema = z.object({
 });
 export type AttendanceCreditConfig = z.infer<typeof attendanceCreditSchema>;
 
-/** Phase 5 (the weekly event) and Phase 6 (attendance). Saturday only. */
-export const opsSchema = attendanceCreditSchema.extend({
+/**
+ * When an op starts. Split out for the same reason as the credit rule above:
+ * `/op skip` runs in the web app and has to know whether a Saturday's op has
+ * already started, without demanding the worker's required channel ids.
+ */
+export const opStartSchema = z.object({
   OP_TIMEZONE: z.string().min(1).default("Europe/Amsterdam"),
   /** Event/attendance start, the op's mission time (20:00 local). */
   OP_ATTENDANCE_START: time().default("20:00"),
+});
+export type OpStartConfig = z.infer<typeof opStartSchema>;
+
+/** Phase 5 (the weekly event) and Phase 6 (attendance). Saturday only. */
+export const opsSchema = attendanceCreditSchema.extend({
+  ...opStartSchema.shape,
   OP_ATTENDANCE_END: time().default("23:00"),
   /** Discord event end, past the mission to cover debrief (23:30 local). */
   OP_EVENT_END: time().default("23:30"),
