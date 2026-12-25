@@ -10,6 +10,7 @@ import {
   closeAttendanceSessions,
   closeDanglingSessions,
   type Db,
+  findOpSkip,
   getOrCreateWeeklyOperation,
   listOpenAttendanceSessions,
   membersByTsUid,
@@ -238,6 +239,16 @@ export async function runAttendancePass(
     if (swept > 0) {
       log.info("closed spans left open by a finished op", { spans: swept });
     }
+    return;
+  }
+
+  // A skipped Saturday has no op to record, unless the skip asked for attendance
+  // anyway (a joint op on our own TeamSpeak).
+  const skip = await findOpSkip(deps.db, plan.saturdayDate);
+  if (skip && !skip.recordAttendance) {
+    log.debug("op skipped by an admin; not sampling", {
+      date: plan.saturdayDate,
+    });
     return;
   }
 

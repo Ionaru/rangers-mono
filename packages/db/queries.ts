@@ -1,4 +1,17 @@
-import { and, asc, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  notExists,
+  sql,
+} from "drizzle-orm";
 import type { Db } from "./client.ts";
 import {
   assignable,
@@ -7,9 +20,16 @@ import {
   member,
   operation,
   operationRsvp,
+  opSkip,
 } from "./schema.ts";
 import { authAccount } from "./auth-schema.ts";
-import type { Assignable, LinkCode, Member, Operation } from "./schema.ts";
+import type {
+  Assignable,
+  LinkCode,
+  Member,
+  Operation,
+  OpSkip,
+} from "./schema.ts";
 import type { AssignableKind } from "@7r/domain";
 
 /** Queries live beside the schema (ADR 0008), so callers never import drizzle themselves. */
@@ -579,6 +599,66 @@ export async function markOperationAnnounced(
     .where(and(eq(operation.id, operationId), isNull(operation.announcedAt)));
 }
 
+// ---------------------------------------------------------------- skipped ops
+
+/** The skip for one Saturday, or undefined if the op is on. */
+export async function findOpSkip(
+  db: Db,
+  date: string,
+): Promise<OpSkip | undefined> {
+  const [row] = await db.select().from(opSkip).where(eq(opSkip.date, date));
+  return row;
+}
+
+/** Every skip on or after `from`, soonest first. */
+export async function listOpSkips(db: Db, from: string): Promise<OpSkip[]> {
+  return await db
+    .select()
+    .from(opSkip)
+    .where(gte(opSkip.date, from))
+    .orderBy(asc(opSkip.date));
+}
+
+/** Skip these Saturdays. One already skipped takes the new settings. */
+export async function setOpSkips(
+  db: Db,
+  dates: string[],
+  input: {
+    reason: string | null;
+    recordAttendance: boolean;
+    createdBy: string | null;
+  },
+): Promise<void> {
+  await db
+    .insert(opSkip)
+    .values(dates.map((date) => ({ date, ...input })))
+    .onConflictDoUpdate({ target: opSkip.date, set: input });
+}
+
+/** Un-skip these Saturdays. Returns the ones that really were skipped, in order. */
+export async function clearOpSkips(db: Db, dates: string[]): Promise<string[]> {
+  const cleared = await db
+    .delete(opSkip)
+    .where(inArray(opSkip.date, dates))
+    .returning({ date: opSkip.date });
+  return cleared.map((row) => row.date).sort();
+}
+
+/** Which of these Saturdays the weekly job has already created an event for. */
+export async function listDatesWithEvent(
+  db: Db,
+  dates: string[],
+): Promise<string[]> {
+  const rows = await db
+    .select({ date: operation.date })
+    .from(operation)
+    .where(
+      and(inArray(operation.date, dates), isNotNull(operation.discordEventId)),
+    )
+    .orderBy(asc(operation.date));
+  return rows.map((row) => row.date);
+}
+
 // ---------------------------------------------------------------- role sync
 
 /** A member as the reconcile iterates them: linked, with their disabled state. */
@@ -895,6 +975,10 @@ export async function upsertOperationRsvps(
  *
  * Filtered on `attendance_start`, not on `date`: the weekly job creates the row
  * days ahead of the op, and an op that has not started has nothing to show.
+ *
+ * A skipped Saturday whose attendance was not recorded is left out. It usually
+ * has no row at all, but one skipped after the event was created does, and it
+ * would read as an op nobody came to.
  */
 export async function listRecentOperations(
   db: Db,
@@ -903,7 +987,22 @@ export async function listRecentOperations(
   return await db
     .select()
     .from(operation)
-    .where(lt(operation.attendanceStart, new Date()))
+    .where(
+      and(
+        lt(operation.attendanceStart, new Date()),
+        notExists(
+          db
+            .select({ date: opSkip.date })
+            .from(opSkip)
+            .where(
+              and(
+                eq(opSkip.date, operation.date),
+                eq(opSkip.recordAttendance, false),
+              ),
+            ),
+        ),
+      ),
+    )
     .orderBy(desc(operation.attendanceStart))
     .limit(limit);
 }

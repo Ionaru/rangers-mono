@@ -309,6 +309,84 @@ export function planWeeklyOp(
   };
 }
 
+/** The most Saturdays one `/op skip` may cover: half a year, so a typo in the year is refused. */
+export const MAX_SKIP_SATURDAYS = 26;
+
+/** Which Saturdays an `/op skip` or `/op unskip` covers, or why it covers none. */
+export type SaturdayRange =
+  | { ok: true; dates: string[] }
+  | {
+      ok: false;
+      reason: "bad_date" | "backwards" | "no_saturday" | "too_many";
+    };
+
+/** A strict `YYYY-MM-DD` that names a real day, or null (31 February is null). */
+function parseIsoDate(text: string): CalendarDate | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text.trim());
+  if (!match) return null;
+  const date = {
+    year: Number(match[1]),
+    month: Number(match[2]),
+    day: Number(match[3]),
+  };
+  const real = shiftDays(date, 0);
+  return isoDate(real.year, real.month, real.day) === text.trim() ? date : null;
+}
+
+/**
+ * The Saturdays from `from` to `to` inclusive whose op has not started yet, as
+ * `operation.date` strings. `to` absent means just the one day.
+ *
+ * An op that has started is left out on purpose: the sampler is already writing
+ * its attendance, and a skip that landed halfway through would strand the open
+ * spans, to be closed at the window's end as if everybody had stayed.
+ */
+export function upcomingSaturdays(
+  input: { from: string; to?: string; now: Date },
+  config: Pick<OpScheduleConfig, "timeZone" | "attendanceStart">,
+): SaturdayRange {
+  const from = parseIsoDate(input.from);
+  const to = parseIsoDate(input.to ?? input.from);
+  if (!from || !to) return { ok: false, reason: "bad_date" };
+
+  // ISO dates of the same width order as text, so no comparison needs an instant.
+  const last = isoDate(to.year, to.month, to.day);
+  if (isoDate(from.year, from.month, from.day) > last) {
+    return { ok: false, reason: "backwards" };
+  }
+
+  // Never walk the past: start from today when the range opened before it.
+  const today = utcToZonedParts(input.now, config.timeZone);
+  let day: CalendarDate =
+    isoDate(from.year, from.month, from.day) >
+    isoDate(today.year, today.month, today.day)
+      ? from
+      : today;
+  const weekday = new Date(
+    Date.UTC(day.year, day.month - 1, day.day),
+  ).getUTCDay();
+  day = shiftDays(day, 6 - weekday);
+
+  const start = parseHhMm(config.attendanceStart);
+  const dates: string[] = [];
+  for (
+    ;
+    isoDate(day.year, day.month, day.day) <= last;
+    day = shiftDays(day, 7)
+  ) {
+    const opStart = zonedWallClockToUtc({ ...day, ...start }, config.timeZone);
+    if (input.now >= opStart) continue;
+    if (dates.length === MAX_SKIP_SATURDAYS) {
+      return { ok: false, reason: "too_many" };
+    }
+    dates.push(isoDate(day.year, day.month, day.day));
+  }
+
+  return dates.length > 0
+    ? { ok: true, dates }
+    : { ok: false, reason: "no_saturday" };
+}
+
 /**
  * An instant as a human-readable local date and time, for the preview tasks.
  *

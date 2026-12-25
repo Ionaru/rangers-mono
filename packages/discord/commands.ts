@@ -13,13 +13,14 @@
 /**
  * Application command option types, only the ones we use.
  *
- * The full list runs to eleven; these three are what `/attendance claim` needs.
+ * The full list runs to eleven; these are what `/attendance claim` and `/op` need.
  * `SUB_COMMAND` is an option that carries options of its own, which is how
  * Discord models `/attendance claim <args>` rather than a second command.
  */
 export const CommandOptionType = {
   SUB_COMMAND: 1,
   STRING: 3,
+  BOOLEAN: 5,
   USER: 6,
 } as const;
 
@@ -30,6 +31,8 @@ export interface CommandOption {
   description: string;
   /** Absent is false, as Discord defaults it. */
   required?: boolean;
+  /** STRING only: Discord refuses anything longer before it is sent. */
+  max_length?: number;
   /** SUB_COMMAND only: the arguments it takes. */
   options?: CommandOption[];
 }
@@ -43,6 +46,22 @@ export interface CommandDefinition {
 }
 
 const CHAT_INPUT = 1;
+
+/** The dates `/op skip` and `/op unskip` both take. */
+const SATURDAY_RANGE_OPTIONS: CommandOption[] = [
+  {
+    type: CommandOptionType.STRING,
+    name: "from",
+    description: "The Saturday, or the first day of a range (YYYY-MM-DD).",
+    required: true,
+  },
+  {
+    type: CommandOptionType.STRING,
+    name: "to",
+    description:
+      "The last day of the range (YYYY-MM-DD). Leave out for one day.",
+  },
+];
 
 /**
  * The admin commands. Gated by `DISCORD_ADMIN_ROLE_IDS` **in the handler**, not
@@ -77,6 +96,45 @@ export const ADMIN_COMMANDS: CommandDefinition[] = [
             required: true,
           },
         ],
+      },
+    ],
+  },
+  {
+    name: "op",
+    description: "Weekly op admin.",
+    type: CHAT_INPUT,
+    options: [
+      {
+        type: CommandOptionType.SUB_COMMAND,
+        name: "skip",
+        description: "Do not create or announce the op on these Saturdays.",
+        options: [
+          ...SATURDAY_RANGE_OPTIONS,
+          {
+            type: CommandOptionType.STRING,
+            name: "reason",
+            description: "Why, for the /op skips list.",
+            max_length: 80,
+          },
+          {
+            type: CommandOptionType.BOOLEAN,
+            name: "record_attendance",
+            description:
+              "Still record attendance, for a joint op on our TeamSpeak. Default: no.",
+          },
+        ],
+      },
+      {
+        type: CommandOptionType.SUB_COMMAND,
+        name: "unskip",
+        description:
+          "Put the op back on. If its announcement is overdue, @everyone is pinged within minutes.",
+        options: SATURDAY_RANGE_OPTIONS,
+      },
+      {
+        type: CommandOptionType.SUB_COMMAND,
+        name: "skips",
+        description: "List the upcoming Saturdays that are being skipped.",
       },
     ],
   },

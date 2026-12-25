@@ -6,6 +6,7 @@ import {
   pickRandom,
   planWeeklyOp,
   splitMessages,
+  upcomingSaturdays,
   utcToZonedParts,
   zonedWallClockToUtc,
 } from "./ops.ts";
@@ -300,4 +301,77 @@ test("splitMessages is CRLF-safe (Windows box), normalizing breaks to LF", () =>
 test("splitMessages returns [] for empty or whitespace-only input", () => {
   assert.deepStrictEqual(splitMessages(""), []);
   assert.deepStrictEqual(splitMessages("\n\n   \n"), []);
+});
+
+// Friday 2026-12-25, noon in Amsterdam. The next three Saturdays are the 26th,
+// 2 January and 9 January.
+const CHRISTMAS = new Date("2026-12-25T11:00:00Z");
+const saturdays = (from: string, to?: string, now = CHRISTMAS) =>
+  upcomingSaturdays({ from, to, now }, CONFIG);
+
+test("a skip range covers every Saturday in it, both ends included", () => {
+  assert.deepStrictEqual(saturdays("2026-12-26", "2027-01-09"), {
+    ok: true,
+    dates: ["2026-12-26", "2027-01-02", "2027-01-09"],
+  });
+  assert.deepStrictEqual(saturdays("2026-12-28", "2027-01-08"), {
+    ok: true,
+    dates: ["2027-01-02"],
+  });
+  assert.deepStrictEqual(saturdays("2027-01-02"), {
+    ok: true,
+    dates: ["2027-01-02"],
+  });
+});
+
+test("a skip range leaves out Saturdays that have already been", () => {
+  assert.deepStrictEqual(saturdays("2026-12-01", "2027-01-02"), {
+    ok: true,
+    dates: ["2026-12-26", "2027-01-02"],
+  });
+  assert.deepStrictEqual(saturdays("2026-12-19"), {
+    ok: false,
+    reason: "no_saturday",
+  });
+});
+
+test("today's op can be skipped until it starts, and not after", () => {
+  // 20:00 CET is 19:00Z.
+  const before = new Date("2026-12-26T18:59:59Z");
+  const started = new Date("2026-12-26T19:00:00Z");
+  assert.deepStrictEqual(saturdays("2026-12-26", undefined, before), {
+    ok: true,
+    dates: ["2026-12-26"],
+  });
+  assert.deepStrictEqual(saturdays("2026-12-26", undefined, started), {
+    ok: false,
+    reason: "no_saturday",
+  });
+  assert.deepStrictEqual(saturdays("2026-12-26", "2027-01-02", started), {
+    ok: true,
+    dates: ["2027-01-02"],
+  });
+});
+
+test("a skip range that makes no sense says why", () => {
+  const reason = (from: string, to?: string) => {
+    const range = saturdays(from, to);
+    return range.ok ? range.dates : range.reason;
+  };
+  for (const bad of ["", "26-12-2026", "2027-02-30", "2027-1-2", "tomorrow"]) {
+    assert.strictEqual(reason(bad), "bad_date", bad);
+  }
+  assert.strictEqual(reason("2027-01-02", "nope"), "bad_date");
+  assert.strictEqual(reason("2027-01-09", "2027-01-02"), "backwards");
+  assert.strictEqual(reason("2027-01-01"), "no_saturday"); // a Friday
+  assert.strictEqual(reason("2027-01-02", "2072-01-02"), "too_many");
+});
+
+test("a skip range holds at most 26 Saturdays", () => {
+  const range = saturdays("2026-12-26", "2027-06-19");
+  assert.strictEqual(range.ok && range.dates.length, 26);
+  assert.deepStrictEqual(saturdays("2026-12-26", "2027-06-26"), {
+    ok: false,
+    reason: "too_many",
+  });
 });
