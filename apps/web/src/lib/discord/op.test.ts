@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { MAX_SKIP_REASON } from "@7r/discord";
 import { skipListText } from "./op.ts";
 
 test("the skip list names the reason and whether attendance is kept", () => {
@@ -16,7 +17,7 @@ test("the skip list names the reason and whether attendance is kept", () => {
 test("the longest possible list still fits in one Discord message", () => {
   const skips = Array.from({ length: 60 }, () => ({
     date: "2027-01-02",
-    reason: "x".repeat(80),
+    reason: "x".repeat(MAX_SKIP_REASON),
     recordAttendance: true,
   }));
   const text = skipListText(skips);

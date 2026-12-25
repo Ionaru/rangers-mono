@@ -9,40 +9,28 @@ import {
 } from "@7r/db";
 import {
   type CommandOptionPayload,
-  deferredEphemeralReply,
   type Interaction,
   interactionUserId,
-  messageEdit,
   optionValue,
   subcommandOf,
 } from "@7r/discord";
 import {
+  isoDateInZone,
   MAX_SKIP_SATURDAYS,
   type SaturdayRange,
   upcomingSaturdays,
-  utcToZonedParts,
 } from "@7r/domain";
-import { hasAdminRole } from "../admin.ts";
-import { deferThen, editOriginal } from "./respond.ts";
+import { adminCommand } from "./admin-command.ts";
 
 /**
  * `/op skip`, `/op unskip` and `/op skips`: call the weekly op off for a hiatus,
  * or for a weekend spent on somebody else's op (ADR 0009, IMPLEMENTATION §7).
  *
  * This only writes `op_skip`. The worker reads it on every tick, so a skip takes
- * effect without a deploy or a restart. Admin-gated exactly as `/attendance` is,
- * and failing closed the same way.
+ * effect without a deploy or a restart.
  */
 export function opCommand(interaction: Interaction): Response {
-  return deferThen(deferredEphemeralReply(), interaction, async () => {
-    const reply = (content: string) =>
-      editOriginal(interaction, messageEdit({ content }));
-
-    if (!hasAdminRole(interaction.member?.roles ?? [])) {
-      await reply("That command is for admins.");
-      return;
-    }
-
+  return adminCommand(interaction, async (reply) => {
     const sub = subcommandOf(interaction.data);
     switch (sub?.name) {
       case "skip":
@@ -135,10 +123,7 @@ function saturdaysFrom(options: Options): SaturdayRange {
 
 /** Today in the op's timezone, as `op_skip.date` stores it. */
 function today(): string {
-  const p = utcToZonedParts(new Date(), getOpStartConfig().OP_TIMEZONE);
-  return [p.year, p.month, p.day]
-    .map((n) => String(n).padStart(2, "0"))
-    .join("-");
+  return isoDateInZone(new Date(), getOpStartConfig().OP_TIMEZONE);
 }
 
 function rangeErrorText(

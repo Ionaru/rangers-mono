@@ -143,8 +143,13 @@ function parseHhMm(value: string): { hour: number; minute: number } {
 }
 
 /** A calendar date as `YYYY-MM-DD`, which is what the `operation.date` column stores. */
-function isoDate(year: number, month: number, day: number): string {
+function isoDate({ year, month, day }: CalendarDate): string {
   return `${year}-${pad2(month)}-${pad2(day)}`;
+}
+
+/** The calendar date an instant falls on in `timeZone`, as `operation.date` stores it. */
+export function isoDateInZone(date: Date, timeZone: string): string {
+  return isoDate(utcToZonedParts(date, timeZone));
 }
 
 /** A calendar date, with no time and no zone: the unit day arithmetic works in. */
@@ -172,6 +177,17 @@ function shiftDays(date: CalendarDate, delta: number): CalendarDate {
     month: shifted.getUTCMonth() + 1,
     day: shifted.getUTCDate(),
   };
+}
+
+/**
+ * The Saturday on or after `date`: the op a day belongs to. One copy, because the
+ * date a skip is stored under has to be the date the worker looks it up by.
+ */
+function saturdayOnOrAfter(date: CalendarDate): CalendarDate {
+  const weekday = new Date(
+    Date.UTC(date.year, date.month - 1, date.day),
+  ).getUTCDay();
+  return shiftDays(date, 6 - weekday);
 }
 
 /** The knobs that define when an op happens and when it is announced. */
@@ -263,9 +279,7 @@ export function planWeeklyOp(
 ): WeeklyOpPlan {
   const local = utcToZonedParts(now, config.timeZone);
 
-  // Days from today's local weekday forward to Saturday (0 when today is Saturday).
-  const daysUntilSaturday = (6 - local.weekday + 7) % 7;
-  const saturday = shiftDays(local, daysUntilSaturday);
+  const saturday = saturdayOnOrAfter(local);
 
   const at = (day: CalendarDate, time: string): Date => {
     const { hour, minute } = parseHhMm(time);
@@ -298,7 +312,7 @@ export function planWeeklyOp(
     now.getTime() >= announceAt.getTime() && beforeOp;
 
   return {
-    saturdayDate: isoDate(saturday.year, saturday.month, saturday.day),
+    saturdayDate: isoDate(saturday),
     attendanceStart,
     attendanceEnd,
     eventEnd,
@@ -329,8 +343,7 @@ function parseIsoDate(text: string): CalendarDate | null {
     month: Number(match[2]),
     day: Number(match[3]),
   };
-  const real = shiftDays(date, 0);
-  return isoDate(real.year, real.month, real.day) === text.trim() ? date : null;
+  return isoDate(shiftDays(date, 0)) === text.trim() ? date : null;
 }
 
 /**
@@ -358,35 +371,21 @@ export function upcomingSaturdays(
   if (!from || !to) return { ok: false, reason: "bad_date" };
 
   // ISO dates of the same width order as text, so no comparison needs an instant.
-  const last = isoDate(to.year, to.month, to.day);
-  if (isoDate(from.year, from.month, from.day) > last) {
-    return { ok: false, reason: "backwards" };
-  }
+  const last = isoDate(to);
+  if (isoDate(from) > last) return { ok: false, reason: "backwards" };
 
   // Never walk the past: start from today when the range opened before it.
-  let day: CalendarDate =
-    isoDate(from.year, from.month, from.day) >
-    isoDate(today.year, today.month, today.day)
-      ? from
-      : today;
-  const weekday = new Date(
-    Date.UTC(day.year, day.month - 1, day.day),
-  ).getUTCDay();
-  day = shiftDays(day, 6 - weekday);
+  let day = saturdayOnOrAfter(isoDate(from) > isoDate(today) ? from : today);
 
   const start = parseHhMm(config.attendanceStart);
   const dates: string[] = [];
-  for (
-    ;
-    isoDate(day.year, day.month, day.day) <= last;
-    day = shiftDays(day, 7)
-  ) {
+  for (; isoDate(day) <= last; day = shiftDays(day, 7)) {
     const opStart = zonedWallClockToUtc({ ...day, ...start }, config.timeZone);
     if (input.now >= opStart) continue;
     if (dates.length === MAX_SKIP_SATURDAYS) {
       return { ok: false, reason: "too_many" };
     }
-    dates.push(isoDate(day.year, day.month, day.day));
+    dates.push(isoDate(day));
     if (nextOnly) break;
   }
 

@@ -47,6 +47,9 @@ export interface CommandDefinition {
 
 const CHAT_INPUT = 1;
 
+/** The longest `/op skip` reason. `/op skips` has to fit a list of them in one message. */
+export const MAX_SKIP_REASON = 80;
+
 /** The dates `/op skip` and `/op unskip` both take. With neither given: the upcoming op. */
 const SATURDAY_RANGE_OPTIONS: CommandOption[] = [
   {
@@ -115,7 +118,7 @@ export const ADMIN_COMMANDS: CommandDefinition[] = [
             type: CommandOptionType.STRING,
             name: "reason",
             description: "Why, for the /op skips list.",
-            max_length: 80,
+            max_length: MAX_SKIP_REASON,
           },
           {
             type: CommandOptionType.BOOLEAN,

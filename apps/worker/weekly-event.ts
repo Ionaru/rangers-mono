@@ -302,18 +302,20 @@ export async function runWeeklyEventPass(
 
   const eventUrl = guildScheduledEventUrl(deps.guildId, eventId);
 
-  const prepDue =
-    deps.prepChannelId !== undefined &&
-    op.preparedAt === null &&
-    !plan.withinAnnounceWindow;
+  // The channel to ping the mission makers in, or undefined if no prep ping is due.
+  const prepChannel =
+    op.preparedAt === null && !plan.withinAnnounceWindow
+      ? deps.prepChannelId
+      : undefined;
   const announceDue = plan.withinAnnounceWindow && op.announcedAt === null;
 
   // Somebody deleting or cancelling the event is them calling the op off, so do not
   // ping anybody about it. Asked only when a ping is due and this pass did not just
-  // create the event itself (one it adopted may have been cancelled since). If the list cannot be read the pass fails and retries next tick: a late
-  // ping is recoverable, an @everyone for a cancelled op is not. Nothing is recorded,
-  // so a wrong answer from Discord corrects itself on the next tick too.
-  if (eventOutcome !== "created" && (prepDue || announceDue)) {
+  // create the event itself (one it adopted may have been cancelled since). If the
+  // list cannot be read the pass fails and retries next tick: a late ping is
+  // recoverable, an @everyone for a cancelled op is not. Nothing is recorded, so a
+  // wrong answer from Discord corrects itself on the next tick too.
+  if (eventOutcome !== "created" && (prepChannel || announceDue)) {
     const events = await listGuildScheduledEvents(deps.discord, deps.guildId);
     if (!isEventStillOn(events, eventId)) {
       return { outcome: "event_gone", saturdayDate: plan.saturdayDate };
@@ -332,14 +334,14 @@ export async function runWeeklyEventPass(
   // to edit the event before a deadline that is already behind them, and then ping
   // @everyone in the same breath. The announcement still goes out; `prepared_at`
   // stays null, because it records that they were asked and they were not.
-  if (prepDue && deps.prepChannelId) {
-    if (await alreadyPosted(deps, deps.prepChannelId, eventUrl)) {
+  if (prepChannel) {
+    if (await alreadyPosted(deps, prepChannel, eventUrl)) {
       log.info("mission-maker ping already present; not re-posting", {
         date: plan.saturdayDate,
-        channel: deps.prepChannelId,
+        channel: prepChannel,
       });
     } else {
-      await createMessage(deps.discord, deps.prepChannelId, {
+      await createMessage(deps.discord, prepChannel, {
         content: buildPrepContent(deps, eventUrl, plan.announceAt),
         // By id, not `parse: ["roles"]`: this names the one role that may be
         // notified rather than permitting whatever the content happens to hold.
@@ -350,7 +352,7 @@ export async function runWeeklyEventPass(
       prepOutcome = "prepared";
       log.info("mission makers pinged to fill in the event", {
         date: plan.saturdayDate,
-        channel: deps.prepChannelId,
+        channel: prepChannel,
       });
     }
     await markOperationPrepared(deps.db, op.id);
