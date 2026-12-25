@@ -335,18 +335,26 @@ function parseIsoDate(text: string): CalendarDate | null {
 
 /**
  * The Saturdays from `from` to `to` inclusive whose op has not started yet, as
- * `operation.date` strings. `to` absent means just the one day.
+ * `operation.date` strings. `to` absent means just the one day, `from` absent
+ * means from today, and both absent means the next op only.
  *
  * An op that has started is left out on purpose: the sampler is already writing
  * its attendance, and a skip that landed halfway through would strand the open
  * spans, to be closed at the window's end as if everybody had stayed.
  */
 export function upcomingSaturdays(
-  input: { from: string; to?: string; now: Date },
+  input: { from?: string; to?: string; now: Date },
   config: Pick<OpScheduleConfig, "timeZone" | "attendanceStart">,
 ): SaturdayRange {
-  const from = parseIsoDate(input.from);
-  const to = parseIsoDate(input.to ?? input.from);
+  const today = utcToZonedParts(input.now, config.timeZone);
+  const nextOnly = input.from === undefined && input.to === undefined;
+
+  const from = input.from === undefined ? today : parseIsoDate(input.from);
+  // A week from today always reaches the next op, even on a Saturday evening
+  // when today's has already started.
+  const to = nextOnly
+    ? shiftDays(today, 7)
+    : parseIsoDate(input.to ?? input.from ?? "");
   if (!from || !to) return { ok: false, reason: "bad_date" };
 
   // ISO dates of the same width order as text, so no comparison needs an instant.
@@ -356,7 +364,6 @@ export function upcomingSaturdays(
   }
 
   // Never walk the past: start from today when the range opened before it.
-  const today = utcToZonedParts(input.now, config.timeZone);
   let day: CalendarDate =
     isoDate(from.year, from.month, from.day) >
     isoDate(today.year, today.month, today.day)
@@ -380,6 +387,7 @@ export function upcomingSaturdays(
       return { ok: false, reason: "too_many" };
     }
     dates.push(isoDate(day.year, day.month, day.day));
+    if (nextOnly) break;
   }
 
   return dates.length > 0

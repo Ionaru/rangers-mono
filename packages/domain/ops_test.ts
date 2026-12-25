@@ -306,7 +306,7 @@ test("splitMessages returns [] for empty or whitespace-only input", () => {
 // Friday 2026-12-25, noon in Amsterdam. The next three Saturdays are the 26th,
 // 2 January and 9 January.
 const CHRISTMAS = new Date("2026-12-25T11:00:00Z");
-const saturdays = (from: string, to?: string, now = CHRISTMAS) =>
+const saturdays = (from?: string, to?: string, now = CHRISTMAS) =>
   upcomingSaturdays({ from, to, now }, CONFIG);
 
 test("a skip range covers every Saturday in it, both ends included", () => {
@@ -373,5 +373,28 @@ test("a skip range holds at most 26 Saturdays", () => {
   assert.deepStrictEqual(saturdays("2026-12-26", "2027-06-26"), {
     ok: false,
     reason: "too_many",
+  });
+});
+
+test("no dates at all means the next op that has not started", () => {
+  const next = (now: string) => {
+    const range = saturdays(undefined, undefined, new Date(now));
+    return range.ok ? range.dates : range.reason;
+  };
+  assert.deepStrictEqual(next("2026-12-25T11:00:00Z"), ["2026-12-26"]);
+  // Saturday up to 20:00 CET is still today's op, and from then on next week's.
+  assert.deepStrictEqual(next("2026-12-26T18:59:59Z"), ["2026-12-26"]);
+  assert.deepStrictEqual(next("2026-12-26T19:00:00Z"), ["2027-01-02"]);
+  assert.deepStrictEqual(next("2026-12-27T11:00:00Z"), ["2027-01-02"]);
+});
+
+test("only an end date means every op from now until then", () => {
+  assert.deepStrictEqual(saturdays(undefined, "2027-01-05"), {
+    ok: true,
+    dates: ["2026-12-26", "2027-01-02"],
+  });
+  assert.deepStrictEqual(saturdays(undefined, "2026-12-01"), {
+    ok: false,
+    reason: "backwards",
   });
 });

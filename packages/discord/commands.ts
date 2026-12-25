@@ -47,13 +47,13 @@ export interface CommandDefinition {
 
 const CHAT_INPUT = 1;
 
-/** The dates `/op skip` and `/op unskip` both take. */
+/** The dates `/op skip` and `/op unskip` both take. With neither given: the upcoming op. */
 const SATURDAY_RANGE_OPTIONS: CommandOption[] = [
   {
     type: CommandOptionType.STRING,
     name: "from",
-    description: "The Saturday, or the first day of a range (YYYY-MM-DD).",
-    required: true,
+    description:
+      "The Saturday, or the first day of a range (YYYY-MM-DD). Default: the upcoming op.",
   },
   {
     type: CommandOptionType.STRING,
@@ -107,7 +107,8 @@ export const ADMIN_COMMANDS: CommandDefinition[] = [
       {
         type: CommandOptionType.SUB_COMMAND,
         name: "skip",
-        description: "Do not create or announce the op on these Saturdays.",
+        description:
+          "Call off the upcoming op, or every op in a range of dates.",
         options: [
           ...SATURDAY_RANGE_OPTIONS,
           {

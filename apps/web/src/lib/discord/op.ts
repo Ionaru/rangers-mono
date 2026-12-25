@@ -100,7 +100,7 @@ async function unskip(options: Options): Promise<string> {
   const eventDates = await listDatesWithEvent(db, range.dates);
   const cleared = await clearOpSkips(db, range.dates);
   if (cleared.length === 0) {
-    return "None of those Saturdays were being skipped, so nothing changed.";
+    return `Nothing changed: ${dateList(range.dates)} ${range.dates.length === 1 ? "was" : "were"} not being skipped.`;
   }
 
   const lines = [
@@ -122,7 +122,7 @@ function saturdaysFrom(options: Options): SaturdayRange {
   const config = getOpStartConfig();
   return upcomingSaturdays(
     {
-      from: optionValue(options, "from") ?? "",
+      from: optionValue(options, "from"),
       to: optionValue(options, "to"),
       now: new Date(),
     },
