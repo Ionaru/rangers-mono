@@ -116,6 +116,10 @@ async function main(): Promise<void> {
           "it acts from the prep moment above until the op starts.",
   );
   console.log(
+    "\n  Not checked here (this preview reads no database): a Saturday skipped with " +
+      "/op skip gets no event and no pings. See /op skips.",
+  );
+  console.log(
     ops.OP_EVENT_DRY_RUN
       ? "\n  OP_EVENT_DRY_RUN=true: the worker is only logging, not posting. " +
           "Flip it to false to go live."

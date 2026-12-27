@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { and, eq, isNull, lt, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { isUniqueViolation } from "./queries.ts";
+import { isUniqueViolation, opSkipUpsert } from "./queries.ts";
 import { attendanceSession, operation, operationRsvp } from "./schema.ts";
 
 /**
@@ -148,4 +148,33 @@ test("the RSVP upsert conflicts on the op-and-person unique index", () => {
     rendered.slice(rendered.indexOf("do update set")).includes("first_seen_at"),
     false,
   );
+});
+
+/** The part of the skip upsert that rewrites a Saturday already skipped. */
+function skipUpdateSet(input: Parameters<typeof opSkipUpsert>[2]): string {
+  const { sql: rendered } = opSkipUpsert(
+    renderDb,
+    ["2026-12-26", "2027-01-02"],
+    input,
+  ).toSQL();
+  const start = rendered.indexOf("do update set");
+  assert.notStrictEqual(start, -1, rendered);
+  return rendered.slice(start, rendered.indexOf(" returning "));
+}
+
+test("re-skipping a Saturday leaves the settings nobody gave alone", () => {
+  // A hiatus range over a joint op used to turn its attendance recording off.
+  const set = skipUpdateSet({
+    reason: "Hiatus",
+    recordAttendance: undefined,
+    createdBy: "1",
+  });
+  assert.match(set, /"reason" = /);
+  assert.doesNotMatch(set, /"record_attendance"/);
+  assert.doesNotMatch(skipUpdateSet({ createdBy: "1" }), /"reason"/);
+});
+
+test("re-skipping a Saturday can still turn attendance off on purpose", () => {
+  const set = skipUpdateSet({ recordAttendance: false, createdBy: "1" });
+  assert.match(set, /"record_attendance" = /);
 });

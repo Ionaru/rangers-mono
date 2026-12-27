@@ -1,13 +1,6 @@
 import { claimGuestSessions, findMemberByDiscordId, getDb } from "@7r/db";
-import {
-  deferredEphemeralReply,
-  type Interaction,
-  messageEdit,
-  optionValue,
-  subcommandOf,
-} from "@7r/discord";
-import { hasAdminRole } from "../admin.ts";
-import { deferThen, editOriginal } from "./respond.ts";
+import { type Interaction, optionValue, subcommandOf } from "@7r/discord";
+import { adminCommand } from "./admin-command.ts";
 
 /**
  * `/attendance claim <ts_uid> <member>`: attribute a guest's past attendance to
@@ -19,25 +12,9 @@ import { deferThen, editOriginal } from "./respond.ts";
  * owner is never going to link it: somebody who has left, or somebody whose old
  * identity is gone after a reinstall. The attendance page's guest list is the
  * worklist.
- *
- * The first admin-gated command in the system. The gate is `hasAdminRole` over
- * the roles Discord already put in the interaction payload, so it costs no REST
- * call, and it is the same rule the web page uses.
  */
 export function attendanceCommand(interaction: Interaction): Response {
-  return deferThen(deferredEphemeralReply(), interaction, async () => {
-    const reply = (content: string) =>
-      editOriginal(interaction, messageEdit({ content }));
-
-    /**
-     * Admin-only, and it fails closed on a missing `member`: an interaction from
-     * outside a guild has no roles, and "no roles" must never read as "allowed".
-     */
-    if (!hasAdminRole(interaction.member?.roles ?? [])) {
-      await reply("That command is for admins.");
-      return;
-    }
-
+  return adminCommand(interaction, async (reply) => {
     const sub = subcommandOf(interaction.data);
     if (sub?.name !== "claim") {
       await reply("Unknown subcommand.");

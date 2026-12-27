@@ -3,6 +3,7 @@ import { extname, join } from "node:path";
 import type { OpsConfig } from "@7r/config";
 import type { Db } from "@7r/db";
 import {
+  findOpSkip,
   getOrCreateWeeklyOperation,
   markOperationAnnounced,
   markOperationPrepared,
@@ -24,6 +25,7 @@ import {
   discordTimestamp,
   type EventCoverImage,
   guildScheduledEventUrl,
+  isEventStillOn,
   listChannelMessages,
   listGuildScheduledEvents,
   type ScheduledEvent,
@@ -64,6 +66,11 @@ const log = getLogger([ROOT_CATEGORY, "worker", "event"]);
  * crash between posting and recording does not re-ping. Those scans are
  * best-effort: if the history cannot be read it posts anyway, so a double-ping is
  * made unlikely, not impossible.
+ *
+ * Two things call a week off. A Saturday skipped with `/op skip` (`op_skip`) is left
+ * alone entirely: no row, no event, no pings. And once the event exists, deleting or
+ * cancelling it on Discord withholds whatever pings are still to come; it is not
+ * re-created, because its id stays recorded on the `operation` row.
  *
  * A fixed UTC cron was rejected on purpose: it would misplace the op by an hour
  * across a DST change, and it would not survive a missed tick.
@@ -183,6 +190,9 @@ export type WeeklyEventPreviewDeps = Pick<
 export interface WeeklyEventResult {
   /**
    * - `idle`: outside the acting window this tick, nothing to do.
+   * - `skipped`: an admin skipped this Saturday (`/op skip`); did nothing.
+   * - `event_gone`: a ping was due, but the event it would link to has been deleted
+   *   or cancelled on Discord, so it was withheld.
    * - `dry_run`: inside the window; logged what it would do, wrote nothing.
    * - `created`: created the scheduled event this pass.
    * - `adopted`: the event was already on Discord from a pass that crashed before
@@ -203,6 +213,8 @@ export interface WeeklyEventResult {
    */
   outcome:
     | "idle"
+    | "skipped"
+    | "event_gone"
     | "dry_run"
     | "created"
     | "adopted"
@@ -230,8 +242,14 @@ export async function runWeeklyEventPass(
     return { outcome: "idle", saturdayDate: plan.saturdayDate };
   }
 
+  // Before the dry-run return, so a dry run does not claim it would post on a week
+  // that a live pass would leave alone.
+  if (await findOpSkip(deps.db, plan.saturdayDate)) {
+    return { outcome: "skipped", saturdayDate: plan.saturdayDate };
+  }
+
   if (!opts.apply) {
-    // Dry run: decide nothing and read nothing here. The loop surfaces the full
+    // Dry run: decide nothing and read nothing more here. The loop surfaces the full
     // preview once per week (and `op:preview` shows it on demand), so this stays a
     // cheap no-op rather than dumping the announcement and re-reading the asset
     // files on every one of the ~900 ticks in the window.
@@ -284,6 +302,26 @@ export async function runWeeklyEventPass(
 
   const eventUrl = guildScheduledEventUrl(deps.guildId, eventId);
 
+  // The channel to ping the mission makers in, or undefined if no prep ping is due.
+  const prepChannel =
+    op.preparedAt === null && !plan.withinAnnounceWindow
+      ? deps.prepChannelId
+      : undefined;
+  const announceDue = plan.withinAnnounceWindow && op.announcedAt === null;
+
+  // Somebody deleting or cancelling the event is them calling the op off, so do not
+  // ping anybody about it. Asked only when a ping is due and this pass did not just
+  // create the event itself (one it adopted may have been cancelled since). If the
+  // list cannot be read the pass fails and retries next tick: a late ping is
+  // recoverable, an @everyone for a cancelled op is not. Nothing is recorded, so a
+  // wrong answer from Discord corrects itself on the next tick too.
+  if (eventOutcome !== "created" && (prepChannel || announceDue)) {
+    const events = await listGuildScheduledEvents(deps.discord, deps.guildId);
+    if (!isEventStillOn(events, eventId)) {
+      return { outcome: "event_gone", saturdayDate: plan.saturdayDate };
+    }
+  }
+
   // What this pass did about the prep ping, or null if there was nothing to do.
   let prepOutcome: "prepared" | null = null;
 
@@ -296,18 +334,14 @@ export async function runWeeklyEventPass(
   // to edit the event before a deadline that is already behind them, and then ping
   // @everyone in the same breath. The announcement still goes out; `prepared_at`
   // stays null, because it records that they were asked and they were not.
-  if (
-    deps.prepChannelId &&
-    op.preparedAt === null &&
-    !plan.withinAnnounceWindow
-  ) {
-    if (await alreadyPosted(deps, deps.prepChannelId, eventUrl)) {
+  if (prepChannel) {
+    if (await alreadyPosted(deps, prepChannel, eventUrl)) {
       log.info("mission-maker ping already present; not re-posting", {
         date: plan.saturdayDate,
-        channel: deps.prepChannelId,
+        channel: prepChannel,
       });
     } else {
-      await createMessage(deps.discord, deps.prepChannelId, {
+      await createMessage(deps.discord, prepChannel, {
         content: buildPrepContent(deps, eventUrl, plan.announceAt),
         // By id, not `parse: ["roles"]`: this names the one role that may be
         // notified rather than permitting whatever the content happens to hold.
@@ -318,7 +352,7 @@ export async function runWeeklyEventPass(
       prepOutcome = "prepared";
       log.info("mission makers pinged to fill in the event", {
         date: plan.saturdayDate,
-        channel: deps.prepChannelId,
+        channel: prepChannel,
       });
     }
     await markOperationPrepared(deps.db, op.id);
@@ -661,6 +695,9 @@ export function startWeeklyEventLoop(
   // each, so a live pass needs nothing here; steady-state no-ops stay silent and
   // the heartbeat proves liveness.
   let dryRunLoggedDate: string | null = null;
+  // Likewise for a week that was called off: silence on a Wednesday has to be
+  // explainable from the log, once, and not on every tick until Saturday.
+  let calledOffLogged: string | null = null;
 
   const pass = async () => {
     if (running) return;
@@ -689,6 +726,29 @@ export function startWeeklyEventLoop(
             announcement: preview.announcement,
           },
         );
+      }
+
+      if (result.outcome === "skipped" || result.outcome === "event_gone") {
+        const key = `${result.saturdayDate} ${result.outcome}`;
+        if (key !== calledOffLogged) {
+          calledOffLogged = key;
+          log.info(
+            result.outcome === "skipped"
+              ? "op skipped by an admin; not posting"
+              : "event deleted or cancelled on Discord; not pinging",
+            { date: result.saturdayDate },
+          );
+          // Paged, unlike a skip: nobody told the bot this one on purpose, and an
+          // event deleted by accident would otherwise cost the week its
+          // announcement without a word.
+          if (result.outcome === "event_gone") {
+            deps.alert(
+              "weekly event deleted or cancelled: ping withheld",
+              `The event for ${result.saturdayDate} is no longer on, so nobody is being pinged about it. ` +
+                `If the op is still happening, announce it by hand.`,
+            );
+          }
+        }
       }
 
       // A real pass in the window succeeded: close any failure episode.

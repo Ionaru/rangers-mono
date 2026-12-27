@@ -16,6 +16,7 @@ import {
 } from "../../../lib/discord/link.ts";
 import { unlinkCommand } from "../../../lib/discord/unlink.ts";
 import { attendanceCommand } from "../../../lib/discord/attendance.ts";
+import { opCommand } from "../../../lib/discord/op.ts";
 
 export const prerender = false;
 
@@ -109,6 +110,8 @@ function dispatch(interaction: Interaction): Response | null {
         return unlinkCommand(interaction);
       case "attendance":
         return attendanceCommand(interaction);
+      case "op":
+        return opCommand(interaction);
     }
     return null;
   }

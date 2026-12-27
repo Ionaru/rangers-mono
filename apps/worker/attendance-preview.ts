@@ -12,6 +12,7 @@ import {
 import {
   closeDb,
   findOperationByDate,
+  findOpSkip,
   getDb,
   listRecentOperations,
   membersByTsUid,
@@ -96,6 +97,14 @@ async function main(): Promise<number> {
           : "outside the window: a live worker would be idle"
       }`,
     );
+    const skip = await findOpSkip(db, plan.saturdayDate);
+    if (skip) {
+      console.log(
+        `  skipped         yes, by /op skip: attendance is ${
+          skip.recordAttendance ? "still recorded" : "NOT recorded"
+        }`,
+      );
+    }
     console.log(`  sample every    ${ops.ATTENDANCE_SAMPLE_SECONDS}s`);
     console.log(
       `  credit at       ${ops.ATTENDANCE_MIN_MINUTES} in-window minutes`,
@@ -207,7 +216,9 @@ async function main(): Promise<number> {
 
     console.log(
       "\nNothing was written. If the channel name above is the Operations channel, " +
-        "the\nsampler will record the next op. There is no flag to flip: attendance " +
+        `the\nsampler will record the next op${
+          skip && !skip.recordAttendance ? " that is not skipped" : ""
+        }. There is no flag to flip: attendance ` +
         "has no\ndry-run (see startAttendanceLoop).",
     );
 

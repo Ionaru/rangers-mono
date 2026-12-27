@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { listGuildScheduledEventUsers } from "./events.ts";
+import { isEventStillOn, listGuildScheduledEventUsers } from "./events.ts";
 import { ok, stubFetch } from "./fetch_stub_test_util.ts";
 
 /**
@@ -109,4 +109,19 @@ test("the event's own id is in the path, not the guild's", async () => {
   } finally {
     stub.restore();
   }
+});
+
+test("an event is still on until it is deleted, cancelled or over", () => {
+  const events = [
+    { id: "scheduled", status: 1 },
+    { id: "active", status: 2 },
+    { id: "completed", status: 3 },
+    { id: "canceled", status: 4 },
+  ];
+  assert.strictEqual(isEventStillOn(events, "scheduled"), true);
+  assert.strictEqual(isEventStillOn(events, "active"), true);
+  assert.strictEqual(isEventStillOn(events, "completed"), false);
+  assert.strictEqual(isEventStillOn(events, "canceled"), false);
+  assert.strictEqual(isEventStillOn(events, "deleted"), false);
+  assert.strictEqual(isEventStillOn([], "scheduled"), false);
 });

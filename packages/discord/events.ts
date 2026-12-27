@@ -27,6 +27,30 @@ export interface ScheduledEvent {
   name: string;
   /** ISO-8601, as Discord returns it. Used to match our own event on a re-run. */
   scheduled_start_time: string;
+  /** 1 scheduled, 2 active, 3 completed, 4 canceled. */
+  status: number;
+}
+
+const STATUS_COMPLETED = 3;
+const STATUS_CANCELED = 4;
+
+/**
+ * Whether an event we created is still on, given the guild's current list.
+ *
+ * Deleting an event drops it from the list. A cancelled or completed one is
+ * checked by status as well, because the docs do not say whether the list still
+ * carries those.
+ */
+export function isEventStillOn(
+  events: readonly Pick<ScheduledEvent, "id" | "status">[],
+  eventId: string,
+): boolean {
+  const event = events.find((e) => e.id === eventId);
+  return (
+    event !== undefined &&
+    event.status !== STATUS_COMPLETED &&
+    event.status !== STATUS_CANCELED
+  );
 }
 
 /**
