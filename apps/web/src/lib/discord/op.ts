@@ -54,20 +54,17 @@ async function skip(options: Options, by: string | null): Promise<string> {
   const range = saturdaysFrom(options);
   if (!range.ok) return rangeErrorText(range.reason);
 
-  const recordAttendance = optionValue(options, "record_attendance") === "true";
+  // Left undefined when omitted, so a Saturday already skipped keeps its setting.
+  const recordAttendance = optionValue(options, "record_attendance");
   const db = getDb();
-  await setOpSkips(db, range.dates, {
-    reason: optionValue(options, "reason") ?? null,
-    recordAttendance,
+  const skips = await setOpSkips(db, range.dates, {
+    reason: optionValue(options, "reason"),
+    recordAttendance:
+      recordAttendance === undefined ? undefined : recordAttendance === "true",
     createdBy: by,
   });
 
-  const lines = [
-    `Skipping ${dateList(range.dates)}. No event and no pings` +
-      (recordAttendance
-        ? "; attendance is still recorded."
-        : ", and attendance is not recorded."),
-  ];
+  const lines = [skippedText(skips)];
   const withEvent = await listDatesWithEvent(db, range.dates);
   if (withEvent.length > 0) {
     lines.push(
@@ -76,6 +73,20 @@ async function skip(options: Options, by: string | null): Promise<string> {
     );
   }
   return lines.join("\n");
+}
+
+/** What `/op skip` did, from the stored skips rather than from what was typed. */
+export function skippedText(
+  skips: readonly Pick<OpSkip, "date" | "recordAttendance">[],
+): string {
+  const recorded = skips.filter((s) => s.recordAttendance).map((s) => s.date);
+  const attendance =
+    recorded.length === 0
+      ? ", and attendance is not recorded."
+      : recorded.length === skips.length
+        ? "; attendance is still recorded."
+        : `. Attendance is still recorded for ${dateList(recorded)}, not for the rest.`;
+  return `Skipping ${dateList(skips.map((s) => s.date))}. No event and no pings${attendance}`;
 }
 
 async function unskip(options: Options): Promise<string> {

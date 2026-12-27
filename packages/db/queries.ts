@@ -619,20 +619,40 @@ export async function listOpSkips(db: Db, from: string): Promise<OpSkip[]> {
     .orderBy(asc(opSkip.date));
 }
 
-/** Skip these Saturdays. One already skipped takes the new settings. */
+/**
+ * What `/op skip` was given. An omitted setting is not the same as its default:
+ * see `opSkipUpsert`.
+ */
+export interface OpSkipInput {
+  reason?: string;
+  recordAttendance?: boolean;
+  createdBy: string | null;
+}
+
+/**
+ * The statement behind `setOpSkips`, apart so a test can render it.
+ *
+ * An omitted setting takes the column default on a new skip and leaves an
+ * existing one alone (Drizzle drops `undefined` from `set`). A hiatus range laid
+ * over a joint op must not quietly turn that op's attendance recording off:
+ * nothing errors, and an evening nobody sampled cannot be recovered.
+ */
+export function opSkipUpsert(db: Db, dates: string[], input: OpSkipInput) {
+  return db
+    .insert(opSkip)
+    .values(dates.map((date) => ({ date, ...input })))
+    .onConflictDoUpdate({ target: opSkip.date, set: input })
+    .returning();
+}
+
+/** Skip these Saturdays. Returns the skips as they now stand, soonest first. */
 export async function setOpSkips(
   db: Db,
   dates: string[],
-  input: {
-    reason: string | null;
-    recordAttendance: boolean;
-    createdBy: string | null;
-  },
-): Promise<void> {
-  await db
-    .insert(opSkip)
-    .values(dates.map((date) => ({ date, ...input })))
-    .onConflictDoUpdate({ target: opSkip.date, set: input });
+  input: OpSkipInput,
+): Promise<OpSkip[]> {
+  const skips = await opSkipUpsert(db, dates, input);
+  return skips.sort((a, b) => a.date.localeCompare(b.date));
 }
 
 /** Un-skip these Saturdays. Returns the ones that really were skipped, in order. */

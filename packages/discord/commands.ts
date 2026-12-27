@@ -124,7 +124,7 @@ export const ADMIN_COMMANDS: CommandDefinition[] = [
             type: CommandOptionType.BOOLEAN,
             name: "record_attendance",
             description:
-              "Still record attendance, for a joint op on our TeamSpeak. Default: no.",
+              "Still record attendance, for a joint op on our TeamSpeak. Default: no, or as already set.",
           },
         ],
       },
